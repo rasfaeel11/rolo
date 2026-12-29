@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rolo",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "rolo", "database_id": "e199e50b-8436-4cc1-8b10-c9835a73ab92", "migrations_dir": "migrations" }
+  ],
+  "kv_namespaces": [{ "binding": "PHOTOS", "id": "53ba85dfc588466daac21fa897eb6781" }]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "rolo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply rolo --local && wrangler dev --port 8787",
+    "test": "node --test",
+    "deploy": "wrangler d1 migrations apply rolo --remote && wrangler deploy"
+  },
+  "devDependencies": {
+    "@fontsource/barlow-condensed": "^6.0.1",
+    "htm": "^3.1.1",
+    "preact": "^11.3.0",
+    "wrangler": "^4.177.0"
+  }
+}
