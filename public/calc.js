@@ -120,3 +120,23 @@ export function groupSales(items, kind) {
   }
   return groups;
 }
+
+// ---------- cor do cartão do painel ----------
+export const GOAL = 2_000_000; // R$ 20 mil, em centavos: bem verde aqui, azul acima disso
+const SCALE = [[0, [214, 28, 28]], [0.35, [242, 120, 24]], [0.6, [255, 210, 31]], [1, [10, 158, 66]]];
+const BLUE = [23, 70, 209];
+const luminance = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+/** Vermelho em zero (ou negativo) até verde na meta; azul quando passa. O texto é preto ou branco, o que ler melhor. */
+export function moneyColor(cents) {
+  let rgb = BLUE;
+  if (cents <= GOAL) {
+    const x = Math.max(0, cents / GOAL);
+    const n = Math.max(1, SCALE.findIndex(([at]) => x <= at));
+    const [[a, from], [b, to]] = [SCALE[n - 1], SCALE[n]];
+    rgb = from.map((v, i) => Math.round(v + (to[i] - v) * ((x - a) / (b - a))));
+  }
+  const l = luminance(rgb);
+  const [white, black] = [1.05 / (l + 0.05), (l + 0.05) / 0.05];
+  return { background: `rgb(${rgb.join(', ')})`, color: white >= black ? '#fff' : '#000', contrast: Math.max(white, black) };
+}

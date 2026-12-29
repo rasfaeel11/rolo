@@ -51,12 +51,12 @@ section > h2, .head { margin-top: 6px; }
 .poster .hero { font: 700 clamp(40px, 14vw, 58px)/1 var(--poster); letter-spacing: -.01em; }
 .split { display: flex; gap: 2px; height: 10px; margin: 12px 0 8px; }
 .split i { flex-basis: 0; border-radius: 3px; min-width: 4px; }
-i.a { background: #14171f; } i.b { background: #1746d1; }
+i.a, i.b { background: currentColor; } i.b { opacity: .45; }
 .parts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 6px; }
 .parts a { color: inherit; display: flex; flex-direction: column; font-size: 14px; min-height: 44px; }
 .parts b { font: 700 24px/1.2 var(--poster); }
 .parts span i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
-.poster :focus-visible { outline-color: #14171f; }
+.poster :focus-visible { outline-color: currentColor; }
 .aside { font-size: 15px; color: var(--soft); } .aside b { color: var(--ink); }
 .note { font-size: 15px; border: 1px solid var(--warn); border-radius: 12px; padding: 10px 14px; }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { build, summary, position, period, shift, groupSales, diffDays } from '../public/calc.js';
+import { build, summary, position, period, shift, groupSales, diffDays, moneyColor } from '../public/calc.js';
 
 const item = (o) => ({ id: 'a', name: 'X', status: 'ready', purchase_price: 0, purchase_date: '2026-12-01', target_price: null, sold_price: null, sold_date: null, created_at: 1, ...o });
 const raw = {
@@ -69,4 +69,11 @@ test('troca: só a volta entra no caixa, o produto recebido vira estoque e o pat
   d = trade(-50000, 210000); s = summary(d, month); p = position(d);
   assert.equal(s.profit, 20000); assert.equal(s.outflow, 190000); assert.equal(s.inflow, 0);
   assert.equal(p.total, 200000 + s.profit); assert.equal(s.closing, p.cash);
+});
+test('cor do cartão: vermelho em zero, verde em 20 mil, azul acima, sempre legível', () => {
+  const bg = (reais) => moneyColor(reais * 100).background;
+  assert.equal(bg(0), 'rgb(214, 28, 28)'); assert.equal(bg(-500), bg(0));
+  assert.equal(bg(20000), 'rgb(10, 158, 66)'); assert.equal(bg(12000), 'rgb(255, 210, 31)');
+  assert.equal(moneyColor(2000001).background, 'rgb(23, 70, 209)'); assert.equal(bg(90000), 'rgb(23, 70, 209)');
+  for (let r = 0; r <= 21000; r += 50) assert.ok(moneyColor(r * 100).contrast >= 4.5, 'R$ ' + r);
 });

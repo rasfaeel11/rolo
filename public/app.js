@@ -1,6 +1,6 @@
 import { html, render, useState, useEffect, useMemo, useCallback, useRef } from './vendor/preact.js';
 import { api, deriveKey, newSalt, R, signed, pct, plural, days, dateFull, dateShort, periodName, preparePhoto, photoForm } from './lib.js';
-import { today, build, summary, position, period, shift, groupSales } from './calc.js';
+import { today, build, summary, position, period, shift, groupSales, moneyColor } from './calc.js';
 import { Icon, Seg, Danger, Thumb, Empty, Columns } from './ui.js';
 import { ItemForm, CostForm, SellForm, CashForm, AdjustForm, PhotoPicker } from './forms.js';
 
@@ -67,6 +67,7 @@ function Home({ data, open }) {
   const p = position(data);
   const s = summary(data, period(kind, today()));
   const oldest = data.items.filter((i) => !i.sold).sort((a, b) => b.days - a.days).slice(0, 3);
+  const { background, color } = moneyColor(p.total);
   const share = p.cash > 0 && p.total > 0 ? p.cash / p.total : 0;
   if (!data.items.length && !data.cash.length) return html`
     <h1>Painel</h1>
@@ -77,13 +78,13 @@ function Home({ data, open }) {
     <//>`;
   return html`
     <h1>Painel</h1>
-    <section class="poster">
+    <section class="poster" style=${{ background, color }}>
       <h2>Seu dinheiro no rolo</h2>
       <p class="hero">${R(p.total)}</p>
       ${share > 0 && p.stockCost > 0 && html`<div class="split" aria-hidden="true"><i class="a" style=${{ flexGrow: share }}></i><i class="b" style=${{ flexGrow: 1 - share }}></i></div>`}
       <div class="parts">
         <a href="#/caixa"><span><i class="a"></i>Em caixa${share > 0 && p.stockCost > 0 ? ' · ' + pct(share) : ''}</span><b>${R(p.cash)}</b></a>
-        <a href="#/estoque"><span><i class="b"></i>Em estoque${share > 0 && p.stockCost > 0 ? ' · ' + pct(1 - share) : ''}</span><b>${R(p.stockCost)}</b></a>
+        <a href="#/estoque"><span><i class="b"></i>Em estoque${share > 0 && p.stockCost > 0 ? ' · ' + pct(1 - Math.round(share * 100) / 100) : ''}</span><b>${R(p.stockCost)}</b></a>
       </div>
     </section>
     ${p.cash < 0 && html`<p class="note">Seu caixa está negativo: falta lançar o dinheiro que você já tinha. <button class="link" onClick=${() => open('adjust', { current: p.cash })}>Acertar saldo</button></p>`}
