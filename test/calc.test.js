@@ -51,3 +51,22 @@ test('vendas agrupadas', () => {
   const g = groupSales(data.items, 'week');
   assert.equal(g.length, 1); assert.equal(g[0].from, '2026-12-07'); assert.equal(g[0].profit, 35000);
 });
+test('troca: só a volta entra no caixa, o produto recebido vira estoque e o patrimônio fecha', () => {
+  const trade = (cash, value) => build({
+    items: [
+      item({ id: '13', status: 'sold', purchase_price: 140000, purchase_date: '2026-12-01', sold_price: cash + value, sold_date: '2026-12-10', trade_cash: cash }),
+      item({ id: '11', purchase_price: value, purchase_date: '2026-12-10', trade_from: '13' }),
+    ],
+    costs: [], photos: [], cash: [{ id: 'd', kind: 'deposit', amount: 200000, date: '2026-11-01', created_at: 1 }],
+  }, '2026-12-29');
+  const month = period('month', '2026-12-29');
+  let d = trade(80000, 90000), s = summary(d, month), p = position(d);
+  assert.equal(s.profit, 30000); assert.equal(s.inflow, 80000); assert.equal(s.outflow, 140000);
+  assert.equal(s.trades, 1); assert.equal(s.sales, 0);
+  assert.equal(p.cash, 140000); assert.equal(p.stockCost, 90000); assert.equal(p.total, 200000 + s.profit);
+  assert.equal(s.closing, p.cash); assert.equal(d.items[0].received[0].id, '11'); assert.equal(d.items[1].days, 19);
+  // pagando volta
+  d = trade(-50000, 210000); s = summary(d, month); p = position(d);
+  assert.equal(s.profit, 20000); assert.equal(s.outflow, 190000); assert.equal(s.inflow, 0);
+  assert.equal(p.total, 200000 + s.profit); assert.equal(s.closing, p.cash);
+});

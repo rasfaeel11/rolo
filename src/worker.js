@@ -79,10 +79,88 @@ function insert(db, table, row) {
   return db.prepare(`INSERT INTO ${table} (${k.join(',')}) VALUES (${k.map(() => '?').join(',')}) ON CONFLICT(id) DO NOTHING`)
     .bind(...Object.values(row));
 }
+const change = (db, table, id, row) =>
+  db.prepare(`UPDATE ${table} SET ${Object.keys(row).map((k) => k + '=?').join(',')} WHERE id=?`).bind(...Object.values(row), id);
 async function update(db, table, id, row) {
-  const r = await db.prepare(`UPDATE ${table} SET ${Object.keys(row).map((k) => k + '=?').join(',')} WHERE id=?`)
-    .bind(...Object.values(row), id).run();
+  const r = await change(db, table, id, row).run();
   if (!r.meta.changes) throw new HttpError(404, 'Registro não encontrado.');
+}
+
+// ---------- trocas ----------
+const receivedFrom = async (db, id) => (await db.prepare('SELECT * FROM items WHERE trade_from=?').bind(id).all()).results;
+
+/** Tira do estoque produtos que tinham entrado numa troca (com custos e fotos). Devolve os comandos e as fotos a apagar. */
+async function dropReceived(db, rows) {
+  const gone = rows.find((r) => r.status === 'sold');
+  if (gone) throw bad(`${gone.name} veio nessa troca e já saiu do estoque. Desfaça a saída dele primeiro.`);
+  const photos = [];
+  for (const r of rows) photos.push(...(await db.prepare('SELECT id FROM photos WHERE item_id=?').bind(r.id).all()).results);
+  return {
+    photos: photos.map((p) => p.id),
+    stmts: rows.flatMap((r) => [
+      db.prepare('DELETE FROM costs WHERE item_id=?').bind(r.id),
+      db.prepare('DELETE FROM photos WHERE item_id=?').bind(r.id),
+      db.prepare('DELETE FROM items WHERE id=?').bind(r.id),
+    ]),
+  };
+}
+
+/** Registra ou corrige uma troca inteira de uma vez: o que saiu, a volta em dinheiro e o que entrou. */
+async function saveTrade(env, ctx, id, b) {
+  const db = env.DB;
+  const current = await db.prepare('SELECT * FROM items WHERE id=?').bind(id).first();
+  if (!current) throw new HttpError(404, 'Produto não encontrado.');
+  const day = date(b.date, 'Data da troca');
+  if (day < current.purchase_date) throw bad('A troca não pode ser antes da compra.');
+  const cash = money(b.cash, 'volta em dinheiro', -1e11);
+  if (!Array.isArray(b.items) || !b.items.length || b.items.length > 20) throw bad('Informe o produto que você recebeu.');
+  const incoming = b.items.map((i) => ({ id: uuid(i.id), name: text(i.name, 120, 'Nome do produto recebido', true), value: money(i.value, 'valor do produto recebido') }));
+  if (new Set(incoming.map((i) => i.id)).size !== incoming.length || incoming.some((i) => i.id === id)) throw bad('Produto repetido na troca.');
+  const total = cash + incoming.reduce((s, i) => s + i.value, 0);
+  if (total < 0) throw bad('A volta que você pagou é maior que o valor do que recebeu. Confira os valores.');
+
+  const before = await receivedFrom(db, id);
+  const kept = new Map(before.map((r) => [r.id, r]));
+  for (const i of incoming) {
+    const old = kept.get(i.id);
+    if (old?.sold_date && old.sold_date < day) throw bad(`${old.name} saiu do estoque antes dessa data.`);
+    if (!old && (await db.prepare('SELECT 1 FROM items WHERE id=?').bind(i.id).first())) throw bad('Esse produto já está cadastrado.');
+  }
+  const drop = await dropReceived(db, before.filter((r) => !incoming.some((i) => i.id === r.id)));
+  await db.batch([
+    ...drop.stmts,
+    change(db, 'items', id, { status: 'sold', sold_price: total, sold_date: day, trade_cash: cash }),
+    ...incoming.map((i) => kept.has(i.id)
+      ? change(db, 'items', i.id, { name: i.name, purchase_price: i.value, purchase_date: day })
+      : insert(db, 'items', { id: i.id, name: i.name, status: 'prep', purchase_price: i.value, purchase_date: day, trade_from: id, created_at: Date.now() })),
+  ]);
+  ctx.waitUntil(Promise.all(drop.photos.map((p) => dropPhoto(env, p))));
+}
+
+async function editItem(env, ctx, id, b) {
+  const db = env.DB;
+  const current = await db.prepare('SELECT * FROM items WHERE id=?').bind(id).first();
+  if (!current) throw new HttpError(404, 'Produto não encontrado.');
+  const f = itemFields({ ...current, ...b });
+  const stmts = [];
+  let photos = [];
+  if (current.trade_cash != null) {
+    if (b.status) { // deixou de ser troca: o que entrou por ela sai do estoque
+      const drop = await dropReceived(db, await receivedFrom(db, id));
+      stmts.push(...drop.stmts); photos = drop.photos;
+      f.trade_cash = null;
+    } else Object.assign(f, { sold_price: current.sold_price, sold_date: current.sold_date });
+  }
+  if (current.trade_from) {
+    f.purchase_date = current.purchase_date; // é sempre a data da troca
+    if (f.sold_date && f.sold_date < f.purchase_date) throw bad('A venda não pode ser antes da troca.');
+    const origin = await db.prepare('SELECT sold_price FROM items WHERE id=?').bind(current.trade_from).first();
+    const total = origin.sold_price + f.purchase_price - current.purchase_price;
+    if (total < 0) throw bad('Esse valor não cobre a volta que você pagou na troca.');
+    stmts.push(change(db, 'items', current.trade_from, { sold_price: total }));
+  }
+  await db.batch([...stmts, change(db, 'items', id, f)]);
+  ctx.waitUntil(Promise.all(photos.map((p) => dropPhoto(env, p))));
 }
 
 async function snapshot(db) {
@@ -183,10 +261,12 @@ async function privateRoutes(req, env, ctx, [res, id, sub]) {
       ...costs.map((c) => insert(db, 'costs', { id: uuid(c.id), item_id: itemId, ...costFields(c), created_at: now })),
     ]);
   } else if (res === 'items' && id && !sub && m === 'PUT') {
-    const current = await db.prepare('SELECT * FROM items WHERE id=?').bind(id).first();
-    if (!current) throw new HttpError(404, 'Produto não encontrado.');
-    await update(db, 'items', id, itemFields({ ...current, ...(await req.json()) }));
+    await editItem(env, ctx, id, await req.json());
+  } else if (res === 'items' && sub === 'trade' && m === 'POST') {
+    await saveTrade(env, ctx, id, await req.json());
   } else if (res === 'items' && id && !sub && m === 'DELETE') {
+    const linked = await db.prepare('SELECT 1 FROM items WHERE id=? AND (trade_cash IS NOT NULL OR trade_from IS NOT NULL)').bind(id).first();
+    if (linked) throw bad('Esse produto faz parte de uma troca. Desfaça a troca primeiro.');
     const photos = await db.prepare('SELECT id FROM photos WHERE item_id=?').bind(id).all();
     await db.batch(['costs', 'photos'].map((t) => db.prepare(`DELETE FROM ${t} WHERE item_id=?`).bind(id))
       .concat(db.prepare('DELETE FROM items WHERE id=?').bind(id)));

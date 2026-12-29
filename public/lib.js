@@ -28,7 +28,7 @@ export async function deriveKey(password, salt) {
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const num = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2 });
 const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
-export const R = (c) => brl.format(c / 100).replace('-', '−');
+export const R = (c) => brl.format((c + 0) / 100).replace('-', '−');
 export const signed = (c) => (c > 0 ? '+' : '') + R(c);
 export const digits = (c) => num.format(c / 100);
 export const short = (c) => compact.format(c / 100).replace('-', '−');

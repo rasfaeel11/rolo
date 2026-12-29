@@ -151,3 +151,5 @@ nav a { display: flex; flex-direction: column; align-items: center; justify-cont
 details summary { color: var(--blue); min-height: 44px; display: flex; align-items: center; cursor: pointer; } table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; } th, td { padding: 7px 2px; border-top: 1px solid var(--line); text-align: right; font-weight: 400; } th:first-child { text-align: left; } thead th { color: var(--soft); border: 0; }
 .sheet-body > * { flex-shrink: 0; }
 b { font-weight: 600; } .num > b { font-weight: 600; }
+.got { display: flex; flex-direction: column; gap: 14px; } .got + .got { border-top: 1px solid var(--line); padding-top: 16px; } .got .link { align-self: flex-start; }
+.fixed { min-height: 48px; display: flex; align-items: center; }

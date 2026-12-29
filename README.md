@@ -11,6 +11,7 @@ Controle de compra e venda para um usuário só, feito para a tela do iPhone. Ro
 - **Lucro do período** = lucro das vendas − despesas gerais.
 - **Caixa** = dinheiro que você colocou + vendas − compras − custos − despesas − dinheiro que tirou.
 - **Seu dinheiro no rolo** = caixa + estoque (pelo custo, não pelo valor-alvo).
+- **Troca** = valor do que você recebeu + volta em dinheiro − custo do que saiu. Só a volta mexe no caixa; o produto recebido entra no estoque custando o valor combinado.
 - Semana vai de segunda a domingo.
 
 ## Comandos

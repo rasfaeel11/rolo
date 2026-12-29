@@ -44,6 +44,10 @@ export function build(raw, now = today()) {
       days: Math.max(0, diffDays(i.purchase_date, sold ? i.sold_date : now)),
     };
   });
+  // Trocas: liga o produto que saiu aos que entraram no lugar dele.
+  const byId = new Map(items.map((i) => [i.id, i]));
+  for (const i of items) { i.trade = i.sold && i.trade_cash != null; i.received = []; i.origin = null; }
+  for (const i of items) if (i.trade_from && byId.has(i.trade_from)) { i.origin = byId.get(i.trade_from); i.origin.received.push(i); }
   return { items, cash: raw.cash, ledger: ledger(items, raw.cash) };
 }
 function group(rows) {
@@ -56,9 +60,11 @@ function group(rows) {
 function ledger(items, cash) {
   const rows = [];
   for (const i of items) {
-    rows.push({ key: 'b' + i.id, type: 'purchase', date: i.purchase_date, amount: -i.purchase_price, label: i.name, itemId: i.id, at: i.created_at });
+    // Produto que veio de troca não tirou dinheiro do caixa: foi pago com o outro produto.
+    if (!i.origin) rows.push({ key: 'b' + i.id, type: 'purchase', date: i.purchase_date, amount: -i.purchase_price, label: i.name, itemId: i.id, at: i.created_at });
     for (const c of i.costs) rows.push({ key: 'c' + c.id, type: 'cost', date: c.date, amount: -c.amount, label: `${c.kind} · ${i.name}`, itemId: i.id, at: c.created_at });
-    if (i.sold) rows.push({ key: 's' + i.id, type: 'sale', date: i.sold_date, amount: i.sold_price, label: i.name, itemId: i.id, at: i.created_at });
+    if (i.trade) rows.push({ key: 's' + i.id, type: i.trade_cash < 0 ? 'tradeOut' : 'tradeIn', date: i.sold_date, amount: i.trade_cash, label: i.name, itemId: i.id, at: i.created_at });
+    else if (i.sold) rows.push({ key: 's' + i.id, type: 'sale', date: i.sold_date, amount: i.sold_price, label: i.name, itemId: i.id, at: i.created_at });
   }
   for (const c of cash) rows.push({ key: 'x' + c.id, type: c.kind, date: c.date, amount: c.kind === 'deposit' ? c.amount : -c.amount, label: c.description, cash: c, at: c.created_at });
   return rows.sort((a, b) => (a.date === b.date ? b.at - a.at : a.date < b.date ? 1 : -1));
@@ -66,7 +72,7 @@ function ledger(items, cash) {
 
 /** Resumo do período. Lucro conta no dia da venda; despesa geral desconta no dia em que aconteceu. */
 export function summary(data, { from, to }) {
-  const t = { purchase: 0, cost: 0, sale: 0, deposit: 0, withdraw: 0, expense: 0 };
+  const t = { tradeIn: 0, tradeOut: 0, purchase: 0, cost: 0, sale: 0, deposit: 0, withdraw: 0, expense: 0 };
   let opening = 0;
   for (const r of data.ledger) {
     if (r.date < from) opening += r.amount;
@@ -75,12 +81,14 @@ export function summary(data, { from, to }) {
   const sold = data.items.filter((i) => i.sold && i.sold_date >= from && i.sold_date <= to)
     .sort((a, b) => (a.sold_date < b.sold_date ? 1 : a.sold_date > b.sold_date ? -1 : b.created_at - a.created_at));
   const salesProfit = sold.reduce((s, i) => s + i.profit, 0);
-  const inflow = t.sale;
-  const outflow = t.purchase + t.cost + t.expense;
+  const revenue = sold.reduce((s, i) => s + i.sold_price, 0); // inclui o valor dos produtos recebidos em troca
+  const trades = sold.filter((i) => i.trade).length;
+  const inflow = t.sale + t.tradeIn;
+  const outflow = t.purchase + t.cost + t.expense + t.tradeOut;
   return {
-    ...t, sold, count: sold.length, inflow, outflow, moved: inflow + outflow,
+    ...t, sold, count: sold.length, trades, sales: sold.length - trades, inflow, outflow, moved: inflow + outflow,
     salesProfit, profit: salesProfit - t.expense,
-    margin: t.sale ? (salesProfit - t.expense) / t.sale : null,
+    margin: revenue ? (salesProfit - t.expense) / revenue : null,
     avgDays: sold.length ? sold.reduce((s, i) => s + i.days, 0) / sold.length : null,
     opening, closing: opening + inflow + t.deposit - outflow - t.withdraw,
   };

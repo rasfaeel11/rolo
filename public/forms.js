@@ -1,7 +1,7 @@
 // Formulários: produto, custo, venda e caixa.
 import { html, useState } from './vendor/preact.js';
 import { Sheet, Field, Money, Seg, Icon, Danger } from './ui.js';
-import { preparePhoto, photoForm, R, signed, days } from './lib.js';
+import { preparePhoto, photoForm, R, signed, days, dateFull } from './lib.js';
 import { today, diffDays } from './calc.js';
 
 const COSTS = ['Transporte', 'Manutenção', 'Peças', 'Limpeza', 'Taxa', 'Outro'];
@@ -41,7 +41,7 @@ export function ItemForm({ item, categories, act, close, toast }) {
     checkDate(f.purchase_date, 'a data da compra');
     need(!loading, 'Espere as fotos terminarem de carregar.');
     if (item) {
-      need(!item.sold || f.purchase_date <= item.sold_date, 'A compra não pode ser depois da venda.');
+      need(!item.sold || item.origin || f.purchase_date <= item.sold_date, 'A compra não pode ser depois da venda.');
       const { name, category, notes, purchase_price, purchase_date, target_price } = f;
       await act('PUT', 'items/' + item.id, { name, category, notes, purchase_price, purchase_date, target_price });
       toast('Alterações salvas');
@@ -64,8 +64,8 @@ export function ItemForm({ item, categories, act, close, toast }) {
         ${photoError && html`<p class="error" role="alert">${photoError}</p>`}`}
       <${Field} label="Produto"><${Text} value=${f.name} onChange=${set('name')} placeholder="Ex.: Bicicleta aro 29" maxlength="120" /><//>
       <div class="two">
-        <${Field} label="Paguei"><${Money} value=${f.purchase_price} onChange=${set('purchase_price')} /><//>
-        <${Field} label="Comprei em"><${DateInput} value=${f.purchase_date} onChange=${set('purchase_date')} /><//>
+        <${Field} label=${item?.origin ? "Valor na troca" : "Paguei"}><${Money} value=${f.purchase_price} onChange=${set('purchase_price')} /><//>
+        ${item?.origin ? html`<div class="field"><span>Chegou em</span><p class="fixed">${dateFull(item.purchase_date)}</p></div>` : html`<${Field} label="Comprei em"><${DateInput} value=${f.purchase_date} onChange=${set('purchase_date')} /><//>`}
       </div>
       <${Field} label="Quero vender por" hint=${f.target_price != null && total ? `Lucro esperado: ${signed(f.target_price - total)}` : 'Pode deixar em branco e definir depois.'}>
         <${Money} value=${f.target_price} onChange=${set('target_price')} /><//>
@@ -109,22 +109,57 @@ export function CostForm({ item, cost, act, close, toast }) {
 }
 
 export function SellForm({ item, act, close, toast }) {
-  const [price, setPrice] = useState(item.sold ? item.sold_price : item.target_price);
+  const [mode, setMode] = useState(item.trade ? 'trade' : 'sale');
+  const [price, setPrice] = useState(item.sold && !item.trade ? item.sold_price : item.target_price);
   const [date, setDate] = useState(item.sold_date || today());
-  const profit = price == null ? null : price - item.total;
+  const blank = () => ({ id: crypto.randomUUID(), name: '', value: null });
+  const [got, setGot] = useState(() => (item.received.length ? item.received.map((r) => ({ id: r.id, name: r.name, value: r.purchase_price })) : [blank()]));
+  const [side, setSide] = useState(item.trade_cash < 0 ? 'out' : 'in');
+  const [extra, setExtra] = useState(item.trade_cash ? Math.abs(item.trade_cash) : null);
+  const setItem = (id, k) => (v) => setGot((l) => l.map((g) => (g.id === id ? { ...g, [k]: v } : g)));
+
+  const trade = mode === 'trade';
+  const cash = (side === 'out' ? -1 : 1) * (extra || 0);
+  const goods = got.reduce((s, g) => s + (g.value || 0), 0);
+  const total = trade ? (got.some((g) => g.value != null) ? goods + cash : null) : price;
+  const profit = total == null ? null : total - item.total;
   const save = async () => {
-    need(price != null, 'Informe quanto você recebeu.');
-    checkDate(date, 'a data da venda');
-    need(date >= item.purchase_date, 'A venda não pode ser antes da compra.');
-    await act('PUT', 'items/' + item.id, { status: 'sold', sold_price: price, sold_date: date });
-    toast(item.sold ? 'Venda atualizada' : `Vendido! ${profit < 0 ? "Prejuízo" : "Lucro"} de ${R(Math.abs(profit))}`); close();
+    checkDate(date, trade ? 'a data da troca' : 'a data da venda');
+    need(date >= item.purchase_date, `A ${trade ? 'troca' : 'venda'} não pode ser antes da compra.`);
+    if (trade) {
+      need(got.every((g) => g.name.trim()), 'Diga qual produto você recebeu.');
+      need(got.every((g) => g.value != null), 'Informe quanto vale o produto que você recebeu.');
+      need(total >= 0, 'A volta que você pagou é maior que o valor do que recebeu. Confira os valores.');
+      await act('POST', `items/${item.id}/trade`, { date, cash, items: got });
+      toast(item.trade ? 'Troca atualizada' : `Troca feita! ${got.map((g) => g.name.trim()).join(' e ')} no estoque`);
+    } else {
+      need(price != null, 'Informe quanto você recebeu.');
+      await act('PUT', 'items/' + item.id, { status: 'sold', sold_price: price, sold_date: date });
+      toast(item.sold ? 'Venda atualizada' : `Vendido! ${profit < 0 ? 'Prejuízo' : 'Lucro'} de ${R(Math.abs(profit))}`);
+    }
+    close();
   };
   return html`
-    <${Sheet} title=${item.sold ? 'Editar venda' : 'Vendi!'} action="Confirmar" onSubmit=${save} onClose=${close}>
+    <${Sheet} title=${item.trade ? 'Editar troca' : item.sold ? 'Editar venda' : trade ? 'Troquei!' : 'Vendi!'} action="Confirmar" onSubmit=${save} onClose=${close}>
       <p class="lead">${item.name}</p>
-      <${Field} label="Quanto recebi de verdade" hint=${item.target_price != null ? `Seu alvo era ${R(item.target_price)}.` : null}><${Money} value=${price} onChange=${setPrice} /><//>
-      <${Field} label="Vendi em"><${DateInput} value=${date} onChange=${setDate} min=${item.purchase_date} /><//>
+      <${Seg} label="Como saiu" value=${mode} onChange=${setMode} options=${[['sale', 'Vendi'], ['trade', 'Troquei']]} />
+      ${!trade && html`
+        ${item.trade && html`<p class="note">Ao virar venda, ${item.received.map((r) => r.name).join(' e ')} sai do estoque, com fotos e custos.</p>`}
+        <${Field} label="Quanto recebi de verdade" hint=${item.target_price != null ? `Seu alvo era ${R(item.target_price)}.` : null}><${Money} value=${price} onChange=${setPrice} /><//>`}
+      ${trade && html`
+        ${got.map((g, n) => html`<div class="got" key=${g.id}>
+          <${Field} label=${n ? 'E também' : 'Recebi este produto'}><${Text} value=${g.name} onChange=${setItem(g.id, 'name')} placeholder="Ex.: iPhone 11 64GB" maxlength="120" /><//>
+          <${Field} label="Vale quanto pra você" hint=${n ? null : 'Esse valor vira o custo dele no estoque. Seja realista.'}><${Money} value=${g.value} onChange=${setItem(g.id, 'value')} /><//>
+          ${got.length > 1 && html`<button type="button" class="link" onClick=${() => setGot((l) => l.filter((x) => x.id !== g.id))}>Remover ${g.name.trim() || 'este produto'}</button>`}
+        </div>`)}
+        <button type="button" class="btn quiet" onClick=${() => setGot((l) => [...l, blank()])}><${Icon} n="plus" />Recebi mais um produto</button>
+        <div class="field"><span>Volta em dinheiro</span>
+          <${Seg} label="Quem pagou a volta" value=${side} onChange=${setSide} options=${[['in', 'Eu recebi'], ['out', 'Eu paguei']]} />
+          <${Money} aria-label="Valor da volta" value=${extra} onChange=${setExtra} />
+          <small>Deixe em branco se foi troca seca.</small></div>`}
+      <${Field} label=${trade ? 'Troquei em' : 'Vendi em'}><${DateInput} value=${date} onChange=${setDate} min=${item.purchase_date} /><//>
       <dl class="rows">
+        ${trade && html`<div><dt>Produto + volta</dt><dd>${total == null ? '–' : R(total)}</dd></div>`}
         <div><dt>Custo total</dt><dd>${R(item.total)}</dd></div>
         <div class="total"><dt>Lucro</dt><dd class=${profit < 0 ? 'bad' : 'good'}>${profit == null ? '–' : signed(profit)}</dd></div>
         ${date >= item.purchase_date && html`<div><dt>Tempo em estoque</dt><dd>${days(diffDays(item.purchase_date, date))}</dd></div>`}

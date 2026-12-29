@@ -52,7 +52,8 @@ function Login({ session, onDone }) {
 // ---------- painel ----------
 const Row = ({ label, value, cls = '', total }) => html`<div class=${total ? 'total' : ''}><dt>${label}</dt><dd class=${cls}>${value}</dd></div>`;
 
-const TYPES = { purchase: 'Compra', cost: 'Custo', sale: 'Venda', deposit: 'Coloquei', withdraw: 'Tirei', expense: 'Despesa' };
+const TYPES = { purchase: 'Compra', cost: 'Custo', sale: 'Venda', deposit: 'Coloquei', withdraw: 'Tirei', expense: 'Despesa', tradeIn: 'Volta de troca', tradeOut: 'Volta paga em troca' };
+const outs = (s) => [s.sales || !s.trades ? plural(s.sales, 'venda', 'vendas') : '', s.trades ? plural(s.trades, 'troca', 'trocas') : ''].filter(Boolean).join(' · ');
 function Moves({ rows, open }) {
   return html`<ul class="list">${rows.map((r) => html`
     <li key=${r.key}><button class="move" onClick=${() => (r.cash ? open('cash', { entry: r.cash }) : go('item/' + r.itemId))}>
@@ -90,7 +91,7 @@ function Home({ data, open }) {
 
     <section class="card">
       <${Seg} label="Período" value=${kind} onChange=${setKind} options=${[['day', 'Hoje'], ['week', 'Semana'], ['month', 'Mês']]} />
-      <div class="profit"><span>Lucro</span><b class=${tone(s.profit)}>${R(s.profit)}</b><small>${plural(s.count, 'venda', 'vendas')}</small></div>
+      <div class="profit"><span>Lucro</span><b class=${tone(s.profit)}>${R(s.profit)}</b><small>${outs(s)}</small></div>
       <div class="inout">
         <div><span><${Icon} n="down" />Entrou</span><b>${R(s.inflow)}</b></div>
         <div><span><${Icon} n="up" />Saiu</span><b>${R(s.outflow)}</b></div>
@@ -105,8 +106,8 @@ function Home({ data, open }) {
 const ItemRow = ({ item: i }) => html`
   <li><a class="item" href=${'#/item/' + i.id}><${Thumb} item=${i} />
     <span class="grow"><b>${i.name}</b>
-      ${i.sold ? html`<small>${dateShort(i.sold_date)} · ${i.days ? "vendido em " + days(i.days) : "vendido no mesmo dia"}</small>`
-        : html`<small><i class="dot ${i.status}"></i>${STATUS[i.status]} · ${i.days ? 'há ' + days(i.days) : 'chegou hoje'}</small>`}</span>
+      ${i.sold ? html`<small>${dateShort(i.sold_date)} · ${i.trade ? "trocado" : "vendido"} ${i.days ? "em " + days(i.days) : "no mesmo dia"}</small>`
+        : html`<small><i class="dot ${i.status}"></i>${STATUS[i.status]} · ${i.days ? 'há ' + days(i.days) : 'chegou hoje'}${i.origin ? ' · veio de troca' : ''}</small>`}</span>
     <span class="num">${i.sold ? html`<b>${R(i.sold_price)}</b><small class=${tone(i.profit)}>${signed(i.profit)}</small>`
       : html`<b>${i.target_price == null ? 'Sem alvo' : R(i.target_price)}</b><small>custou ${R(i.total)}</small>`}</span></a></li>`;
 
@@ -142,17 +143,20 @@ function Sales({ data }) {
   const [q, setQ] = useKept('salesQ', '');
   const [kind, setKind] = useKept('salesKind', 'day');
   const [range, setRange] = useKept('salesRange', 'all');
+  const [way, setWay] = useKept('salesWay', 'all');
+  const anyTrade = data.items.some((i) => i.trade);
   const now = today();
   const r = range === 'all' ? null : range === 'last' ? period('month', shift('month', now, -1)) : period(range, now);
   const any = data.items.some((i) => i.sold);
-  if (!any) return html`<h1>Vendas</h1><${Empty} title="Nenhuma venda ainda"><p>Quando vender, abra o produto no estoque e toque em “Marcar como vendido”.</p><a class="btn primary" href="#/estoque">Ir para o estoque</a><//>`;
-  const rows = data.items.filter((i) => i.sold && matches(i, q) && (!r || (i.sold_date >= r.from && i.sold_date <= r.to)));
+  if (!any) return html`<h1>Vendas</h1><${Empty} title="Nenhuma venda ainda"><p>Quando vender, abra o produto no estoque e toque em “Vendi ou troquei”.</p><a class="btn primary" href="#/estoque">Ir para o estoque</a><//>`;
+  const rows = data.items.filter((i) => i.sold && (way === 'all' || !anyTrade || i.trade === (way === 'trade')) && matches(i, q) && (!r || (i.sold_date >= r.from && i.sold_date <= r.to)));
   const sum = (k) => rows.reduce((s, i) => s + i[k], 0);
   return html`
     <h1>Vendas</h1>
     <${Search} value=${q} onChange=${setQ} />
     <${Seg} label="Agrupar por" value=${kind} onChange=${setKind} options=${PERIODS.map(([k, t]) => [k, 'Por ' + t.toLowerCase()])} />
-    <div class="head"><span class="muted">${plural(rows.length, 'venda', 'vendas')} · ${R(sum('sold_price'))} · lucro <b class=${tone(sum('profit'))}>${R(sum('profit'))}</b></span>
+    ${anyTrade && html`<${Seg} label="Tipo" value=${way} onChange=${setWay} options=${[['all', 'Tudo'], ['sale', 'Só vendas'], ['trade', 'Só trocas']]} />`}
+    <div class="head"><span class="muted">${outs({ sales: rows.filter((i) => !i.trade).length, trades: rows.filter((i) => i.trade).length })} · ${R(sum('sold_price'))} · lucro <b class=${tone(sum('profit'))}>${R(sum('profit'))}</b></span>
       <select class="mini" aria-label="Período" value=${range} onChange=${(e) => setRange(e.target.value)}>${RANGES.map(([k, t]) => html`<option value=${k}>${t}</option>`)}</select></div>
     ${!rows.length && html`<p class="muted center">Nenhuma venda com esse filtro.</p>`}
     ${groupSales(rows, kind).map((g) => html`<section key=${kind + g.from}>
@@ -189,15 +193,17 @@ function Report({ data }) {
       <p>${d === 0 ? `Igual ${before.replace(/^o/, 'ao').replace(/^a /, 'à ')}` : `${R(Math.abs(d))} ${d > 0 ? 'a mais' : 'a menos'} que ${before}`}</p>
     </section>
     <div class="tiles">
-      <div><span>Itens vendidos</span><b>${s.count}</b></div>
+      <div><span>${s.trades ? 'Vendidos e trocados' : 'Itens vendidos'}</span><b>${s.trades ? `${s.sales} + ${s.trades}` : s.count}</b></div>
       <div><span>Movimentado</span><b>${R(s.moved)}</b></div>
       <div><span>Margem de lucro</span><b>${s.margin == null ? '–' : pct(s.margin)}</b></div>
-      <div><span>Tempo médio até vender</span><b>${s.avgDays == null ? '–' : days(Math.round(s.avgDays))}</b></div>
+      <div><span>Tempo médio até sair</span><b>${s.avgDays == null ? '–' : days(Math.round(s.avgDays))}</b></div>
     </div>
     <section class="card"><h2>Fluxo de caixa</h2>
       <dl class="rows">
         <${Row} label="Saldo no começo" value=${R(s.opening)} />
         <${Row} label="Vendas" value=${signed(s.sale)} />
+        ${s.tradeIn > 0 && html`<${Row} label="Voltas recebidas em trocas" value=${signed(s.tradeIn)} />`}
+        ${s.tradeOut > 0 && html`<${Row} label="Voltas pagas em trocas" value=${R(-s.tradeOut)} />`}
         <${Row} label="Compras" value=${R(-s.purchase)} />
         <${Row} label="Custos dos produtos" value=${R(-s.cost)} />
         ${s.expense > 0 && html`<${Row} label="Despesas gerais" value=${R(-s.expense)} />`}
@@ -211,7 +217,7 @@ function Report({ data }) {
       <details><summary>Ver números em tabela</summary><table><thead><tr><th>Período</th><th>Entrou</th><th>Saiu</th><th>Lucro</th></tr></thead>
         <tbody>${points.map((p) => html`<tr><th>${periodName(kind, p.range)}</th><td>${R(p.inflow)}</td><td>${R(p.outflow)}</td><td>${R(p.profit)}</td></tr>`)}</tbody></table></details>
     </section>
-    ${s.count > 0 && html`<section><h2>O que foi vendido</h2><ul class="list">${s.sold.map((i) => html`<${ItemRow} key=${i.id} item=${i} />`)}</ul></section>`}`;
+    ${s.count > 0 && html`<section><h2>${s.trades ? 'O que saiu' : 'O que foi vendido'}</h2><ul class="list">${s.sold.map((i) => html`<${ItemRow} key=${i.id} item=${i} />`)}</ul></section>`}`;
 }
 
 // ---------- caixa ----------
@@ -252,21 +258,25 @@ function Item({ data, id, open, act, toast }) {
           <${Danger} label="Apagar foto" confirm="Apagar mesmo?" onConfirm=${() => run(() => act('DELETE', 'photos/' + p), 'Foto apagada')} /></figcaption></figure>`)}</div>`}
     <${PhotoPicker} onPick=${addPhotos} disabled=${busy}>${busy ? 'Salvando…' : 'Adicionar foto'}<//>
     <div class="head top"><h1>${i.name}</h1><button class="link" onClick=${() => open('item', { item: i })}>Editar</button></div>
-    <p class="muted">${i.category ? i.category + ' · ' : ''}${i.sold ? `Vendido em ${dateFull(i.sold_date)}` : i.days ? `Em estoque há ${days(i.days)}` : 'Chegou hoje'}</p>
+    <p class="muted">${i.category ? i.category + ' · ' : ''}${i.sold ? `${i.trade ? 'Trocado' : 'Vendido'} em ${dateFull(i.sold_date)}` : i.days ? `Em estoque há ${days(i.days)}` : 'Chegou hoje'}</p>
 
     ${i.sold ? html`
-      <section class="poster"><h2>${i.profit < 0 ? 'Prejuízo nessa venda' : 'Lucro nessa venda'}</h2><p class="hero">${R(Math.abs(i.profit))}</p>
-        <p>${i.days ? `Levou ${days(i.days)} para vender` : "Vendido no mesmo dia"}${i.sold_price ? ` · margem de ${pct(i.profit / i.sold_price)}` : ''}</p></section>`
+      <section class="poster"><h2>${i.profit < 0 ? 'Prejuízo' : 'Lucro'} nessa ${i.trade ? 'troca' : 'venda'}</h2><p class="hero">${R(Math.abs(i.profit))}</p>
+        <p>${i.days ? `Levou ${days(i.days)} para ${i.trade ? 'trocar' : 'vender'}` : i.trade ? 'Trocado no mesmo dia' : 'Vendido no mesmo dia'}${i.sold_price ? ` · margem de ${pct(i.profit / i.sold_price)}` : ''}</p></section>`
     : html`
       <${Seg} label="Situação" value=${i.status} onChange=${(status) => status !== i.status && run(() => act('PUT', 'items/' + id, { status }), status === 'ready' ? 'Pronto pra venda' : 'De volta ao preparo')} options=${[['prep', 'Em preparo'], ['ready', 'Pronto pra venda']]} />
-      <button class="btn primary big" onClick=${() => open('sell', { item: i })}>Marcar como vendido</button>`}
+      <button class="btn primary big" onClick=${() => open('sell', { item: i })}>Vendi ou troquei</button>`}
+
+    ${i.origin && html`<section><h2>Veio da troca de</h2><ul class="list"><${ItemRow} item=${i.origin} /></ul></section>`}
+    ${i.trade && html`<section><h2>Recebi na troca</h2><ul class="list">${i.received.map((r) => html`<${ItemRow} key=${r.id} item=${r} />`)}</ul></section>`}
 
     <section class="card"><h2>Contas</h2><dl class="rows">
-      <${Row} label=${`Paguei em ${dateFull(i.purchase_date)}`} value=${R(i.purchase_price)} />
+      <${Row} label=${`${i.origin ? 'Valor na troca,' : 'Paguei em'} ${dateFull(i.purchase_date)}`} value=${R(i.purchase_price)} />
       <${Row} label="Custos adicionais" value=${R(i.extra)} />
       <${Row} total label="Custo total" value=${R(i.total)} />
       <${Row} label="Valor-alvo" value=${i.target_price == null ? 'Sem alvo' : R(i.target_price)} />
-      ${i.sold ? html`<${Row} label="Recebi" value=${R(i.sold_price)} /><${Row} total label="Lucro" value=${signed(i.profit)} cls=${tone(i.profit)} />`
+      ${i.sold ? html`${i.trade && html`${i.received.map((r) => html`<${Row} key=${r.id} label=${r.name} value=${R(r.purchase_price)} />`)}
+        ${i.trade_cash !== 0 && html`<${Row} label=${i.trade_cash > 0 ? 'Volta que recebi' : 'Volta que paguei'} value=${signed(i.trade_cash)} />`}`}<${Row} label=${i.trade ? 'Recebi no total' : 'Recebi'} value=${R(i.sold_price)} /><${Row} total label="Lucro" value=${signed(i.profit)} cls=${tone(i.profit)} />`
         : i.expected != null && html`<${Row} total label="Lucro esperado" value=${signed(i.expected)} cls=${tone(i.expected)} />`}
     </dl></section>
 
@@ -277,9 +287,9 @@ function Item({ data, id, open, act, toast }) {
     ${i.notes && html`<section><h2>Observações</h2><p class="notes">${i.notes}</p></section>`}
 
     <div class="stack">
-      ${i.sold && html`<button class="btn" onClick=${() => open('sell', { item: i })}>Editar venda</button>
-        <${Danger} label="Desfazer venda" confirm="Toque de novo para voltar ao estoque" onConfirm=${() => run(() => act('PUT', 'items/' + id, { status: 'ready' }), 'De volta ao estoque')} />`}
-      <${Danger} label="Apagar produto" confirm="Apaga custos e fotos também. Toque de novo" onConfirm=${() => run(async () => { await act('DELETE', 'items/' + id); go(i.sold ? 'vendas' : 'estoque'); }, 'Produto apagado')} />
+      ${i.sold && html`<button class="btn" onClick=${() => open('sell', { item: i })}>${i.trade ? 'Editar troca' : 'Editar venda'}</button>
+        <${Danger} label=${i.trade ? "Desfazer troca" : "Desfazer venda"} confirm=${i.trade ? `Tira ${i.received.map((r) => r.name).join(" e ")} do estoque. Toque de novo` : "Toque de novo para voltar ao estoque"} onConfirm=${() => run(() => act('PUT', 'items/' + id, { status: 'ready' }), 'De volta ao estoque')} />`}
+      ${i.trade || i.origin ? html`<p class="muted">Para apagar este produto, desfaça antes a troca${i.origin ? ` de ${i.origin.name}` : ""}.</p>` : html`<${Danger} label="Apagar produto" confirm="Apaga custos e fotos também. Toque de novo" onConfirm=${() => run(async () => { await act('DELETE', 'items/' + id); go(i.sold ? 'vendas' : 'estoque'); }, 'Produto apagado')} />`}
     </div>`;
 }
 
